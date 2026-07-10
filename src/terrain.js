@@ -19,6 +19,8 @@ export const FOREST = { x: -215, z: -95, r: 195 };
 export const GROVE = { x: -330, z: -235 };
 export const RUINS = { x: 205, z: 255 };
 export const BRIDGE_X = -30;
+export const DOOR = { x: 90, z: 85 };
+export const COLOSSUS = { x: -150, z: 148 };
 
 // River: flows west -> east along a gentle sine, emptying into the lake.
 export function riverZ(x) {
@@ -40,6 +42,10 @@ export const TRAILS = [
   [[0, 210], [60, 170], [130, 120], [180, 80], [210, 54]],
   // spawn -> ruins
   [[0, 210], [70, 235], [140, 250], [RUINS.x, RUINS.z]],
+  // shrine trail -> the Hollow Door
+  [[130, 120], [105, 100], [DOOR.x + 3, DOOR.z + 4]],
+  // meadow trail -> the Sleeping Colossus
+  [[-18, 150], [-70, 152], [COLOSSUS.x + 12, COLOSSUS.z]],
 ];
 
 // Distance from point to a segment (2D, on the ground plane).
@@ -81,6 +87,11 @@ export function heightAt(x, z) {
   const dr = Math.sqrt(drx * drx + drz * drz);
   h += Math.max(0, 1 - dr / 130) ** 1.6 * 16;
 
+  // A lonely rise for the Hollow Door
+  const ddx = x - DOOR.x, ddz = z - DOOR.z;
+  const dd = Math.sqrt(ddx * ddx + ddz * ddz);
+  h += Math.max(0, 1 - dd / 55) ** 1.7 * 11;
+
   // Meadow around spawn: soften to friendly rolling grass
   const dsx = x - SPAWN.x, dsz = z - SPAWN.z;
   const ds = Math.sqrt(dsx * dsx + dsz * dsz);
@@ -106,6 +117,14 @@ export function heightAt(x, z) {
     const smoothH = 5 + fbm(x * 0.004, z * 0.004, 2) * 8;
     // Never let trails cut into river/lake carving
     if (riverCut < 0.35 && lakeCut < 0.35) h = lerp(h, Math.max(smoothH, WATER_Y + 1.2), flat * 0.55);
+  }
+
+  // Dry ramps at both bridge ends: the river carve is wider than the bridge,
+  // so without these the approach banks sit underwater and block the crossing.
+  const bzc = riverZ(BRIDGE_X);
+  for (const endZ of [bzc - 17, bzc + 17]) {
+    const de = Math.hypot(x - BRIDGE_X, z - endZ);
+    if (de < 16) h = Math.max(h, 2.3 * smoothstep(16, 3, de));
   }
 
   return h;

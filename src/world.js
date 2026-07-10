@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import {
   heightAt, slopeAt, trailDist, riverZ, WATER_Y, WORLD_RADIUS,
   SPAWN, LAKE_CENTER, FOREST, GROVE, RUINS, OVERLOOK, BRIDGE_X, bridgeZ,
+  DOOR, COLOSSUS,
 } from './terrain.js';
 import { hash2, smoothstep, clamp } from './noise.js';
 
@@ -13,7 +14,7 @@ import { hash2, smoothstep, clamp } from './noise.js';
 // Uniform grid of {x, z, r} circles for trunks, rocks, pillars.
 const CELL = 25;
 const grid = new Map();
-function addCollider(x, z, r) {
+export function addCollider(x, z, r) {
   const key = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
   if (!grid.has(key)) grid.set(key, []);
   grid.get(key).push({ x, z, r });
@@ -67,6 +68,14 @@ export const POIS = [
   {
     id: 'ruins', title: 'The Sunken Ring', pos: new THREE.Vector3(RUINS.x, 0, RUINS.z),
     text: 'Seven pillars, three still standing. Whatever was worshipped here asked for a view, not a roof. The moss keeps the old warmth in.',
+  },
+  {
+    id: 'hollow-door', title: 'The Hollow Door', pos: new THREE.Vector3(DOOR.x, 0, DOOR.z),
+    text: 'A doorway with no house, no wall, no road. Walk around it and it holds an evening that isn’t yours. Nothing has ever come through. Probably.',
+  },
+  {
+    id: 'colossus', title: 'The Sleeping Colossus', pos: new THREE.Vector3(COLOSSUS.x - 22, 0, COLOSSUS.z + 6),
+    text: 'The hill breathes. Slowly — four seasons to an exhale, the shepherds used to say. Its open hand still holds a small warm light, in case it wakes in the dark.',
   },
 ];
 
@@ -344,7 +353,7 @@ function mergeCross(bladeGeo) {
 
 // Soft round sprite for Points materials (fireflies, pollen, mist).
 let _glowTex = null;
-function glowSprite() {
+export function glowSprite() {
   if (_glowTex) return _glowTex;
   const c = document.createElement('canvas');
   c.width = c.height = 64;
@@ -362,7 +371,7 @@ function glowSprite() {
 // --- POI structures ---------------------------------------------------------------
 function stoneMat(l = 0.5) { return new THREE.MeshLambertMaterial({ color: new THREE.Color().setHSL(0.09, 0.06, l) }); }
 
-function makeBeacon(scene, world, pos, colorHex, height = 9) {
+export function makeBeacon(scene, world, pos, colorHex, height = 9) {
   // soft additive light pillar marking an undiscovered place
   const geo = new THREE.CylinderGeometry(0.32, 0.75, height, 12, 1, true);
   const mat = new THREE.MeshBasicMaterial({
@@ -559,11 +568,11 @@ function buildBridgeMesh(scene, high) {
       g.add(rail);
     }
   }
-  // stone footings
+  // stone footings, tops flush with the deck ends so they never wall it off
   for (const side of [-1, 1]) {
     const foot = new THREE.Mesh(new THREE.BoxGeometry(5.4, 2.4, 2.6), stoneMat(0.45));
     const z = BRIDGE.z + side * BRIDGE.halfLen;
-    foot.position.set(BRIDGE.x, heightAt(BRIDGE.x, z) + 0.6, z);
+    foot.position.set(BRIDGE.x, bridgeDeckY(z) - 1.35, z);
     g.add(foot);
   }
   scene.add(g);

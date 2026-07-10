@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { buildTerrain } from './terrain.js';
 import { buildWorld } from './world.js';
+import { buildWeird } from './weird.js';
 import { buildCreatures } from './creatures.js';
 import { Sky } from './sky.js';
 import { Water } from './water.js';
@@ -29,6 +30,7 @@ scene.add(buildTerrain());
 const sky = new Sky(scene, quality);
 const water = new Water(scene);
 const world = buildWorld(scene, quality);
+const weird = buildWeird(scene, world);
 const creatures = buildCreatures(scene, quality);
 const player = new Player(camera, canvas);
 const ambience = new Ambience();
@@ -60,6 +62,7 @@ renderer.setAnimationLoop(() => {
   sky.update(player.paused ? 0 : dt, player.pos);
   water.update(dt, sky, camera);
   world.update(dt, elapsed, sky, player.pos);
+  weird.update(player.paused ? 0 : dt, elapsed, sky, player.pos);
   creatures.update(player.paused ? 0 : dt, elapsed, player.pos);
   ui.update();
   ambience.update(camera.position, Math.max(0, Math.min(1, sky.sunElevation * 4 + 0.5)));
@@ -68,4 +71,4 @@ renderer.setAnimationLoop(() => {
 });
 
 // Expose a tiny debug handle for automated verification.
-window.__elderglen = { player, sky, renderer, scene };
+window.__elderglen = { player, sky, renderer, scene, ui };

@@ -35,6 +35,11 @@ const SKY_FRAG = /* glsl */`
     // sun disc
     col += uSunTint * smoothstep(0.9993, 0.9997, sunD) * 2.4;
 
+    // an oversized moon opposite the sun
+    float moonD = dot(d, -uSunDir);
+    col += vec3(0.82, 0.88, 1.0) * smoothstep(0.99955, 0.99985, moonD) * 1.5 * uStar;
+    col += vec3(0.5, 0.6, 0.85) * pow(clamp(moonD, 0.0, 1.0), 60.0) * 0.14 * uStar;
+
     // stars fade in at night, only above horizon
     if (uStar > 0.01 && d.y > 0.0) {
       vec2 sp = d.xz / (d.y + 0.35) * 90.0;
@@ -96,7 +101,48 @@ export class Sky {
     scene.fog = new THREE.FogExp2(new THREE.Color(PAL.day.fog), 0.0021);
 
     this.clouds = this.makeClouds(scene);
+    this.aurora = this.makeAurora(scene);
     this._c1 = new THREE.Color(); this._c2 = new THREE.Color();
+  }
+
+  makeAurora(scene) {
+    // two slow curtains over the northern peaks, night only
+    const uniforms = { uTime: { value: 0 }, uNight: { value: 0 } };
+    const mat = new THREE.ShaderMaterial({
+      uniforms,
+      vertexShader: /* glsl */`
+        varying vec2 vUv;
+        uniform float uTime;
+        void main() {
+          vUv = uv;
+          vec3 p = position;
+          p.x += sin(uv.x * 9.0 + uTime * 0.21) * 34.0 * uv.y;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        }`,
+      fragmentShader: /* glsl */`
+        varying vec2 vUv;
+        uniform float uTime;
+        uniform float uNight;
+        void main() {
+          float band = 0.5 + 0.5 * sin(vUv.x * 26.0 - uTime * 0.5 + sin(vUv.x * 7.0 + uTime * 0.23) * 3.0);
+          band *= 0.6 + 0.4 * sin(vUv.x * 4.0 + uTime * 0.12);
+          vec3 col = mix(vec3(0.15, 0.9, 0.55), vec3(0.5, 0.25, 0.9), vUv.x * 0.7 + 0.2 * sin(uTime * 0.1));
+          float a = band * pow(1.0 - vUv.y, 1.4) * smoothstep(0.0, 0.1, vUv.y) * uNight * 0.75;
+          gl_FragColor = vec4(col, a);
+        }`,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending, fog: false,
+    });
+    const group = new THREE.Group();
+    for (const [z, y, s] of [[-1150, 560, 1.0], [-950, 460, 0.72]]) {
+      const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(2100 * s, 470 * s, 72, 1), mat);
+      ribbon.position.set(0, y, z);
+      ribbon.rotation.x = 0.3;
+      group.add(ribbon);
+    }
+    group.frustumCulled = false;
+    scene.add(group);
+    return { uniforms };
   }
 
   makeClouds(scene) {
@@ -172,6 +218,9 @@ export class Sky {
       c.position.x += c.userData.speed * dt;
       if (c.position.x > 900) c.position.x = -900;
     }
+    this.aurora.uniforms.uTime.value += dt;
+    this.aurora.uniforms.uNight.value = clamp(-el * 5, 0, 1);
+
     this.night = night;
     this.sunElevation = el;
   }

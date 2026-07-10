@@ -2,9 +2,9 @@
 
 A calm, stylized 3D open-world exploration game that runs entirely in your browser.
 Wander a low-poly glen of meadows, forests, rivers, lakes and mountains; follow the
-trails, find the seven marked places, and fill your journal. There is no combat, no
+trails, find the nine marked places, and fill your journal. There is no combat, no
 timer, no failure — just a quiet world with a day/night cycle, ambient creatures,
-and generative music.
+generative music, and a few things that should not be there but are.
 
 **Play it:** https://ponyfizz2.github.io/elderglen/
 **Repo:** https://github.com/ponyfizz2/elderglen
@@ -47,6 +47,21 @@ GitHub Pages via `npx gh-pages -d dist`.
 - **Mountain trail** — switchbacks up to the Overlook cairn with a view of everything.
 - **The Sunken Ring** — ruined pillar circle on a hill, glowing faintly purple.
 
+### The weird layer
+
+- **A sky leviathan** slowly laps the whole glen, high above the clouds. Its
+  running lights come on at night.
+- **Floating islands** drift and bob; the one over the lake pours a waterfall
+  out of the sky.
+- **The Hollow Door** — a doorframe on a lonely hill holding somebody else's
+  evening: violet dusk, ember horizon, drifting stars. Nothing has ever come
+  through. Probably.
+- **The Sleeping Colossus** — a mossy giant half-buried in the western hills.
+  It breathes. Its open hand holds a small warm light.
+- **Wisps** patrol the trails (faint by day, bright at night), an **upside-down
+  tree** rotates above the Glimmer Grove, and on clear nights an **aurora**
+  curtains the northern peaks under an oversized moon.
+
 Beacons of light mark undiscovered places; they dim once you've read the journal
 entry. Mountains ring the map as a natural boundary.
 
@@ -64,8 +79,10 @@ src/
                 radial collider grid
   creatures.js  birds (circling flocks), deer (wander/graze state machine),
                 butterflies + fish (instanced swarms)
+  weird.js      the strange layer: sky leviathan, floating islands, the Hollow
+                Door, the Sleeping Colossus, trail wisps, the inverted tree
   sky.js        procedural sky shader, sun/moon directional light, stars,
-                drifting cloud clusters, day/night palette blending
+                aurora curtains, drifting cloud clusters, day/night palettes
   water.js      one water plane at y=0 with swell + ripple normals, fresnel sky
                 reflection and sun glint (basins are carved below water level)
   player.js     first-person controller: smoothed look, terrain-aware movement,
