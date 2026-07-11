@@ -6,7 +6,7 @@ import { POIS } from './world.js';
 const $ = (id) => document.getElementById(id);
 
 export class UI {
-  constructor(player, ambience, sky, onQualityChange) {
+  constructor(player, ambience, sky, onQualityChange, onStyleChange) {
     this.player = player;
     this.ambience = ambience;
     this.sky = sky;
@@ -46,8 +46,12 @@ export class UI {
 
     // --- settings
     $('opt-volume').addEventListener('input', (e) => ambience.setVolume(parseFloat(e.target.value)));
-    $('opt-daylen').addEventListener('change', (e) => { sky.dayLength = parseFloat(e.target.value); });
+    $('opt-daylen').addEventListener('change', (e) => {
+      sky.lockDay = e.target.value === 'day';
+      if (!sky.lockDay) sky.dayLength = parseFloat(e.target.value);
+    });
     $('opt-quality').addEventListener('change', (e) => onQualityChange(e.target.value));
+    $('opt-style').addEventListener('change', (e) => onStyleChange(e.target.value));
 
     // --- first interaction: start audio, hide hint
     const firstInteract = () => {

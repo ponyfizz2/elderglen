@@ -65,6 +65,7 @@ export class Sky {
     this.scene = scene;
     this.timeOfDay = 0.34;         // start mid-morning
     this.dayLength = 480;          // seconds per full cycle
+    this.lockDay = false;          // hold the sun at late morning
 
     this.uniforms = {
       uSunDir: { value: new THREE.Vector3(0, 1, 0) },
@@ -188,7 +189,13 @@ export class Sky {
   }
 
   update(dt, playerPos) {
-    this.timeOfDay = (this.timeOfDay + dt / this.dayLength) % 1;
+    if (this.lockDay) {
+      // fast-forward to late morning rather than jump-cutting
+      const d = (0.4 - this.timeOfDay + 1) % 1;
+      if (d > 0.0005) this.timeOfDay = (this.timeOfDay + Math.min(d, dt * 0.25)) % 1;
+    } else {
+      this.timeOfDay = (this.timeOfDay + dt / this.dayLength) % 1;
+    }
     const ang = (this.timeOfDay - 0.25) * Math.PI * 2; // sunrise at 0.25
     const sunDir = new THREE.Vector3(Math.cos(ang) * 0.55, Math.sin(ang), 0.35).normalize();
     const el = sunDir.y;

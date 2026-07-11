@@ -35,14 +35,19 @@
     <p class="journal-sub">A quiet place. Take your time.</p>
     <div class="settings">
       <label>Volume <input id="opt-volume" type="range" min="0" max="1" step="0.05" value="0.7"></label>
-      <label>Day length <select id="opt-daylen">
+      <label>Day cycle <select id="opt-daylen">
         <option value="240">4 minutes</option>
         <option value="480" selected>8 minutes</option>
         <option value="960">16 minutes</option>
+        <option value="day">Always daytime</option>
       </select></label>
       <label>Quality <select id="opt-quality">
         <option value="high" selected>High</option>
         <option value="low">Low</option>
+      </select></label>
+      <label>Style <select id="opt-style">
+        <option value="poly" selected>Polygon</option>
+        <option value="real">Realistic</option>
       </select></label>
     </div>
     <div class="controls-list">

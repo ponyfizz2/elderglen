@@ -28,6 +28,8 @@ const FRAG = /* glsl */`
   uniform vec3 uDeepColor;
   uniform vec3 uSunTint;
   uniform vec3 uCamPos;
+  uniform sampler2D uNormalTex;
+  uniform float uTexN;
   varying vec3 vWorld;
   varying vec3 vNormalW;
 
@@ -39,8 +41,17 @@ const FRAG = /* glsl */`
     return normalize(vec3(n1 * 0.045 + n3 * 0.018, 1.0, n2 * 0.045 - n3 * 0.018));
   }
 
+  // two scrolling samples of a real water normal map (realistic mode)
+  vec3 texNormal(vec2 p, float t) {
+    vec3 a = texture2D(uNormalTex, p * 0.050 + vec2(t * 0.017, t * 0.011)).xyz * 2.0 - 1.0;
+    vec3 b = texture2D(uNormalTex, p * 0.011 - vec2(t * 0.009, t * 0.006)).xyz * 2.0 - 1.0;
+    vec2 xy = a.xy * 0.55 + b.xy * 0.4;
+    return normalize(vec3(xy.x * 0.42, 1.0, xy.y * 0.42));
+  }
+
   void main() {
-    vec3 N = normalize(vNormalW + rippleNormal(vWorld.xz, uTime) - vec3(0.0, 1.0, 0.0));
+    vec3 ripple = mix(rippleNormal(vWorld.xz, uTime), texNormal(vWorld.xz, uTime), uTexN);
+    vec3 N = normalize(vNormalW + ripple - vec3(0.0, 1.0, 0.0));
     vec3 V = normalize(uCamPos - vWorld);
     float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
     fresnel = mix(0.12, 0.9, fresnel);
@@ -58,6 +69,13 @@ const FRAG = /* glsl */`
   }
 `;
 
+// 1x1 flat normal so the sampler is always bound, even before realistic mode.
+function neutralNormal() {
+  const t = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+  t.needsUpdate = true;
+  return t;
+}
+
 export class Water {
   constructor(scene) {
     this.uniforms = {
@@ -67,6 +85,8 @@ export class Water {
       uDeepColor: { value: new THREE.Color('#1d4e5e') },
       uSunTint: { value: new THREE.Color('#fff4d6') },
       uCamPos: { value: new THREE.Vector3() },
+      uNormalTex: { value: neutralNormal() },
+      uTexN: { value: 0 },
     };
     const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 96, 96);
     geo.rotateX(-Math.PI / 2);
@@ -83,6 +103,12 @@ export class Water {
     this.mesh.position.y = WATER_Y;
     this.mesh.renderOrder = 1;
     scene.add(this.mesh);
+  }
+
+  // Realistic mode: swap procedural ripples for a sampled water normal map.
+  setRealistic(on, normalTex) {
+    if (normalTex) this.uniforms.uNormalTex.value = normalTex;
+    this.uniforms.uTexN.value = on && this.uniforms.uNormalTex.value ? 1 : 0;
   }
 
   update(dt, sky, camera) {

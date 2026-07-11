@@ -2,13 +2,49 @@
 // Everything is a cheap procedural mesh with simple idle / wander behaviour.
 
 import * as THREE from 'three';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { heightAt, WATER_Y, SPAWN, LAKE_CENTER, FOREST } from './terrain.js';
 import { hash2, clamp, lerp } from './noise.js';
+
+// Shared: swap a primitive proxy for a glTF model driven by an AnimationMixer.
+function fitModel(asset, targetHeight) {
+  const model = cloneSkinned(asset.scene);
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3());
+  model.scale.setScalar(targetHeight / Math.max(size.y, 0.001));
+  model.rotation.y = asset.forward;
+  return model;
+}
+
+// Align a model inside its creature group using the CURRENT (animated) pose —
+// bind poses often float far from the origin, so rest-pose grounding buries
+// or levitates the mesh. Call after the mixer has applied a real pose.
+// center=true centers vertically (flying birds) instead of feet-to-origin.
+function alignInGroup(group, model, center = false) {
+  group.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const box = new THREE.Box3();
+  const tmp = new THREE.Box3();
+  const m = new THREE.Matrix4();
+  model.traverse((o) => {
+    if (o.isSkinnedMesh) { o.computeBoundingBox(); tmp.copy(o.boundingBox); }
+    else if (o.isMesh) {
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      tmp.copy(o.geometry.boundingBox);
+    } else return;
+    m.multiplyMatrices(inv, o.matrixWorld);
+    box.union(tmp.applyMatrix4(m));
+  });
+  if (box.isEmpty()) return;
+  model.position.y -= center ? (box.min.y + box.max.y) / 2 : box.min.y;
+}
 
 // --- Birds: slow circling flocks with flapping wings --------------------------------
 class Bird {
   constructor(scene, i) {
     this.group = new THREE.Group();
+    this.style = 'poly';
+    this.proxy = new THREE.Group();
     const mat = new THREE.MeshLambertMaterial({ color: i % 3 === 0 ? 0x3a3f4c : 0xe8e2d2, side: THREE.DoubleSide });
     const body = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.9, 4), mat);
     body.rotation.x = Math.PI / 2;
@@ -17,7 +53,8 @@ class Bird {
     this.wingL = new THREE.Mesh(wingGeo, mat);
     this.wingR = new THREE.Mesh(wingGeo, mat);
     this.wingR.rotation.z = Math.PI;
-    this.group.add(body, this.wingL, this.wingR);
+    this.proxy.add(body, this.wingL, this.wingR);
+    this.group.add(this.proxy);
 
     this.center = new THREE.Vector3((hash2(i, 61) - 0.5) * 600, 0, (hash2(i, 62) - 0.5) * 600);
     this.radius = 30 + hash2(i, 63) * 60;
@@ -26,6 +63,22 @@ class Bird {
     this.phase = hash2(i, 66) * Math.PI * 2;
     this.flap = hash2(i, 67) * Math.PI * 2;
     scene.add(this.group);
+  }
+  upgrade(asset) {
+    this.model = fitModel(asset, 0.55 + hash2(this.center.x | 0, 43) * 0.25);
+    this.group.add(this.model);
+    this.mixer = new THREE.AnimationMixer(this.model);
+    const clip = asset.clips.find(c => /fly|flap|glide/i.test(c.name)) || asset.clips[0];
+    if (clip) this.mixer.clipAction(clip).play();
+    this.mixer.update(0.1);
+    alignInGroup(this.group, this.model, true); // center on the flight path
+    this.setStyle(this.style);
+  }
+  setStyle(style) {
+    this.style = style;
+    if (!this.model) return;
+    this.model.visible = style === 'real';
+    this.proxy.visible = style !== 'real';
   }
   update(dt, t) {
     this.phase += this.speed * dt;
@@ -36,17 +89,25 @@ class Bird {
     const prev = this.group.position.clone();
     this.group.position.set(x, y, z);
     if (prev.lengthSq() > 0) this.group.lookAt(prev.add(this.group.position.clone().sub(prev).multiplyScalar(2)));
-    this.flap += dt * 7;
-    const w = Math.sin(this.flap) * 0.55;
-    this.wingL.rotation.y = -w * 0.2; this.wingL.rotation.z = w;
-    this.wingR.rotation.z = Math.PI - w;
+    if (this.mixer && this.model.visible) this.mixer.update(dt);
+    if (this.proxy.visible) {
+      this.flap += dt * 7;
+      const w = Math.sin(this.flap) * 0.55;
+      this.wingL.rotation.y = -w * 0.2; this.wingL.rotation.z = w;
+      this.wingR.rotation.z = Math.PI - w;
+    }
   }
 }
 
 // --- Deer: low-poly grazers that wander and pause ------------------------------------
 class Deer {
   constructor(scene, i) {
+    this.i = i;
+    this.style = 'real';
     this.group = new THREE.Group();
+    // All primitive parts live under a proxy group so upgrade() can swap
+    // them for a loaded glTF model in one move.
+    this.proxy = new THREE.Group();
     const tone = 0.32 + hash2(i, 71) * 0.14;
     const mat = new THREE.MeshLambertMaterial({ color: new THREE.Color().setHSL(0.07, 0.45, tone) });
     const dark = new THREE.MeshLambertMaterial({ color: new THREE.Color().setHSL(0.07, 0.4, tone - 0.12) });
@@ -72,12 +133,13 @@ class Deer {
         const antler = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.7, 4), dark);
         antler.position.set(s * 0.14, 2.35, 0.9);
         antler.rotation.z = s * -0.5;
-        this.group.add(antler);
+        this.proxy.add(antler);
       }
     }
     const tail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.3, 0.14), dark);
     tail.position.set(0, 1.35, -0.8);
-    this.group.add(body, neck, head, tail, ...legs);
+    this.proxy.add(body, neck, head, tail, ...legs);
+    this.group.add(this.proxy);
     this.group.traverse(o => (o.castShadow = true));
 
     // home ranges: meadow edge and forest fringe
@@ -94,6 +156,40 @@ class Deer {
     this.yaw = hash2(i, 75) * Math.PI * 2;
     scene.add(this.group);
   }
+  // Swap the primitive proxy for a loaded glTF model and drive its animation
+  // clips from the existing graze/walk state machine.
+  upgrade(asset) {
+    const model = fitModel(asset, asset.height * (0.92 + hash2(this.i, 76) * 0.16));
+    this.group.add(model);
+    this.model = model;
+    this.mixer = new THREE.AnimationMixer(model);
+    const pick = (re) => asset.clips.find(c => re.test(c.name));
+    const graze = pick(/graze|eat|idle/i) || asset.clips[0];
+    const walk = pick(/walk|trot|run/i) || asset.clips[0];
+    this.actions = {
+      graze: graze && this.mixer.clipAction(graze),
+      walk: walk && this.mixer.clipAction(walk),
+    };
+    this.current = null;
+    this.play(this.state);
+    this.mixer.update(0.5); // step past the fade-in so the pose is fully applied
+    alignInGroup(this.group, this.model);
+    this.setStyle(this.style);
+  }
+  // 'real' shows the loaded model (when present), 'poly' the primitive proxy.
+  setStyle(style) {
+    this.style = style;
+    if (!this.model) return;
+    this.model.visible = style === 'real';
+    this.proxy.visible = style !== 'real';
+  }
+  play(name) {
+    const next = this.actions && this.actions[name];
+    if (!next || next === this.current) return;
+    next.reset().fadeIn(0.35).play();
+    if (this.current) this.current.fadeOut(0.35);
+    this.current = next;
+  }
   pickTarget() {
     for (let k = 0; k < 8; k++) {
       const a = Math.random() * Math.PI * 2, r = 12 + Math.random() * 45;
@@ -103,16 +199,17 @@ class Deer {
   }
   update(dt, t) {
     this.timer -= dt;
+    if (this.mixer && this.model.visible) this.mixer.update(dt);
     if (this.state === 'graze') {
       // head dips to the grass
-      this.head.position.y = lerp(this.head.position.y, 1.1 + Math.sin(t * 0.7) * 0.05, 0.04);
-      if (this.timer <= 0) { this.state = 'walk'; this.pickTarget(); this.timer = 6 + Math.random() * 8; }
+      if (this.proxy.visible) this.head.position.y = lerp(this.head.position.y, 1.1 + Math.sin(t * 0.7) * 0.05, 0.04);
+      if (this.timer <= 0) { this.state = 'walk'; this.pickTarget(); this.timer = 6 + Math.random() * 8; this.play('walk'); }
     } else {
-      this.head.position.y = lerp(this.head.position.y, 2.0, 0.05);
+      if (this.proxy.visible) this.head.position.y = lerp(this.head.position.y, 2.0, 0.05);
       const dir = this.target.clone().sub(this.pos); dir.y = 0;
       const dist = dir.length();
       if (dist < 1.5 || this.timer <= 0) {
-        this.state = 'graze'; this.timer = 4 + Math.random() * 9;
+        this.state = 'graze'; this.timer = 4 + Math.random() * 9; this.play('graze');
       } else {
         dir.normalize();
         const targetYaw = Math.atan2(dir.x, dir.z);
@@ -124,7 +221,7 @@ class Deer {
         this.pos.x += Math.sin(this.yaw) * speed * dt;
         this.pos.z += Math.cos(this.yaw) * speed * dt;
         this.walkPhase += dt * 6;
-        for (let l = 0; l < 4; l++) {
+        if (this.proxy.visible) for (let l = 0; l < 4; l++) {
           this.legs[l].rotation.x = Math.sin(this.walkPhase + (l % 2 ? Math.PI : 0) + (l > 1 ? 0.5 : 0)) * 0.5;
         }
       }
@@ -132,6 +229,84 @@ class Deer {
     const h = heightAt(this.pos.x, this.pos.z);
     this.group.position.set(this.pos.x, Math.max(h, WATER_Y + 0.2), this.pos.z);
     this.group.rotation.y = this.yaw;
+  }
+}
+
+// --- Ducks: waterfowl drifting on the lake --------------------------------------------
+class Duck {
+  constructor(scene, i) {
+    this.group = new THREE.Group();
+    this.style = 'poly';
+    this.proxy = new THREE.Group();
+    const drake = i % 2 === 0;
+    const bodyMat = new THREE.MeshLambertMaterial({ color: drake ? 0x8a7458 : 0x9a8468 });
+    const headMat = new THREE.MeshLambertMaterial({ color: drake ? 0x2e6b3c : 0x7a6a52 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.22, 0.62), bodyMat);
+    body.position.y = 0.16;
+    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.22, 0.12), headMat);
+    neck.position.set(0, 0.34, 0.24);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.2), headMat);
+    head.position.set(0, 0.47, 0.26);
+    const bill = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.14, 4), new THREE.MeshLambertMaterial({ color: 0xd8a840 }));
+    bill.rotation.x = Math.PI / 2;
+    bill.position.set(0, 0.45, 0.4);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.18), bodyMat);
+    tail.position.set(0, 0.22, -0.32);
+    tail.rotation.x = -0.4;
+    this.proxy.add(body, neck, head, bill, tail);
+    this.group.add(this.proxy);
+
+    const a = hash2(i, 121) * Math.PI * 2;
+    const r = hash2(i, 122) * (LAKE_CENTER.r - 30);
+    this.pos = new THREE.Vector2(LAKE_CENTER.x + Math.cos(a) * r, LAKE_CENTER.z + Math.sin(a) * r);
+    this.heading = hash2(i, 123) * Math.PI * 2;
+    this.phase = hash2(i, 124) * Math.PI * 2;
+    this.dabbleAt = 6 + hash2(i, 125) * 10;
+    this.dabble = 0;
+    scene.add(this.group);
+  }
+  upgrade(asset) {
+    this.model = fitModel(asset, asset.height * (0.9 + this.phase * 0.03));
+    this.group.add(this.model);
+    this.mixer = new THREE.AnimationMixer(this.model);
+    const clip = asset.clips.find(c => /swim|float|idle/i.test(c.name)) || asset.clips[0];
+    if (clip) this.mixer.clipAction(clip).play();
+    this.mixer.update(0.1);
+    alignInGroup(this.group, this.model); // keel to the waterline
+    this.setStyle(this.style);
+  }
+  setStyle(style) {
+    this.style = style;
+    if (!this.model) return;
+    this.model.visible = style === 'real';
+    this.proxy.visible = style !== 'real';
+  }
+  update(dt, t) {
+    // gentle wander, steered back toward open water near the shore
+    this.heading += Math.sin(t * 0.23 + this.phase) * 0.25 * dt;
+    const dx = this.pos.x - LAKE_CENTER.x, dz = this.pos.y - LAKE_CENTER.z;
+    if (Math.hypot(dx, dz) > LAKE_CENTER.r - 22) {
+      const back = Math.atan2(-dx, -dz);
+      let d = back - this.heading;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      this.heading += d * clamp(dt * 0.8, 0, 1);
+    }
+    const speed = this.dabble > 0 ? 0.1 : 0.55;
+    this.pos.x += Math.sin(this.heading) * speed * dt;
+    this.pos.y += Math.cos(this.heading) * speed * dt;
+
+    this.dabbleAt -= dt;
+    if (this.dabbleAt <= 0) { this.dabble = 1.4; this.dabbleAt = 8 + hash2((t * 7) | 0, 126) * 12; }
+    if (this.dabble > 0) this.dabble -= dt;
+
+    const bob = Math.sin(t * 1.4 + this.phase) * 0.045;
+    this.group.position.set(this.pos.x, WATER_Y + 0.02 + bob, this.pos.y);
+    this.group.rotation.y = this.heading;
+    // tip forward to feed (proxy only; models usually have their own clip)
+    const tip = this.dabble > 0 && this.proxy.visible ? Math.sin(Math.min(this.dabble, 1) * Math.PI) * 0.85 : 0;
+    this.group.rotation.x = lerp(this.group.rotation.x, tip, 0.12);
+    if (this.mixer && this.model.visible) this.mixer.update(dt);
   }
 }
 
@@ -235,16 +410,27 @@ class FishSchool {
   }
 }
 
-export function buildCreatures(scene, quality) {
+export function buildCreatures(scene, quality, models, style = 'poly') {
   const high = quality !== 'low';
   const birds = [];
   for (let i = 0; i < (high ? 14 : 7); i++) birds.push(new Bird(scene, i));
   const deer = [];
   for (let i = 0; i < (high ? 8 : 4); i++) deer.push(new Deer(scene, i));
+  const ducks = [];
+  for (let i = 0; i < (high ? 7 : 3); i++) ducks.push(new Duck(scene, i));
+  const styled = [...deer, ...birds, ...ducks];
+  for (const c of styled) c.style = style;
+  if (models) models.then((m) => {
+    if (m.deer) for (const d of deer) d.upgrade(m.deer);
+    if (m.bird) for (const b of birds) b.upgrade(m.bird);
+    if (m.duck) for (const d of ducks) d.upgrade(m.duck);
+  });
+  const setStyle = (s) => { for (const c of styled) c.setStyle(s); };
   const butterflies = new ButterflySwarm(scene, high ? 48 : 20);
   const fish = new FishSchool(scene, high ? 26 : 12);
 
   return {
+    setStyle,
     update(dt, t, playerPos) {
       for (const b of birds) b.update(dt, t);
       for (const d of deer) {
@@ -252,7 +438,10 @@ export function buildCreatures(scene, quality) {
         if (d.pos.distanceToSquared(playerPos) < 260 * 260) d.update(dt, t);
       }
       butterflies.update(dt, t);
-      if (playerPos.distanceTo(new THREE.Vector3(LAKE_CENTER.x, 0, LAKE_CENTER.z)) < 320) fish.update(dt, t);
+      if (playerPos.distanceTo(new THREE.Vector3(LAKE_CENTER.x, 0, LAKE_CENTER.z)) < 320) {
+        fish.update(dt, t);
+        for (const d of ducks) d.update(dt, t);
+      }
     },
   };
 }

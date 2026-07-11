@@ -5,6 +5,7 @@ import { buildTerrain } from './terrain.js';
 import { buildWorld } from './world.js';
 import { buildWeird } from './weird.js';
 import { buildCreatures } from './creatures.js';
+import { loadCreatureModels } from './assets.js';
 import { Sky } from './sky.js';
 import { Water } from './water.js';
 import { Player } from './player.js';
@@ -26,24 +27,54 @@ renderer.toneMappingExposure = 1.08;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 2400);
 
+const STYLE_KEY = 'elderglen-style';
+let style = localStorage.getItem(STYLE_KEY) === 'real' ? 'real' : 'poly';
+
 scene.add(buildTerrain());
 const sky = new Sky(scene, quality);
 const water = new Water(scene);
 const world = buildWorld(scene, quality);
 const weird = buildWeird(scene, world);
-const creatures = buildCreatures(scene, quality);
+const creatures = buildCreatures(scene, quality, loadCreatureModels(renderer), style);
 const player = new Player(camera, canvas);
 const ambience = new Ambience();
 player.onStep((inWater) => ambience.footstep(inWater));
+
+// Realistic scenery is heavy, so it only loads the first time it's requested.
+let realisticLoad = null;
+async function applyStyle(s) {
+  style = s;
+  localStorage.setItem(STYLE_KEY, s);
+  creatures.setStyle(s);
+  if (s === 'real' && !world.realistic) {
+    if (!realisticLoad) {
+      ui.showToast('Gathering the real world…', 'Loading realistic scenery for the first time — give it a moment.');
+      realisticLoad = import('./realism.js').then((m) =>
+        m.buildRealistic({ scene, renderer, world, water, quality }));
+    }
+    try {
+      await realisticLoad;
+    } catch (err) {
+      realisticLoad = null;
+      console.error('[realism]', err);
+      ui.showToast('Realistic mode unavailable', 'Loading the scenery failed — staying with the polygon style.');
+      return;
+    }
+    if (style !== 'real') return; // switched back while loading
+  }
+  world.realistic?.setStyle(style);
+}
 
 const ui = new UI(player, ambience, sky, (q) => {
   quality = q;
   renderer.shadowMap.enabled = q !== 'low';
   sky.sun.castShadow = q !== 'low';
   scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
-});
+}, applyStyle);
 
 if (quality === 'low') document.getElementById('opt-quality').value = 'low';
+document.getElementById('opt-style').value = style;
+if (style === 'real') applyStyle('real');
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
@@ -71,4 +102,4 @@ renderer.setAnimationLoop(() => {
 });
 
 // Expose a tiny debug handle for automated verification.
-window.__elderglen = { player, sky, renderer, scene, ui };
+window.__elderglen = { player, sky, renderer, scene, ui, creatures };

@@ -132,7 +132,7 @@ function swayMaterial(opts, strength) {
 // --- Main build -------------------------------------------------------------------
 export function buildWorld(scene, quality) {
   const high = quality !== 'low';
-  const world = { update: null, beacons: [] };
+  const world = { update: null, beacons: [], polyVeg: [], spots: null, realistic: null };
   POIS.forEach(poiGround);
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
@@ -320,12 +320,17 @@ export function buildWorld(scene, quality) {
   const fireflies = buildFireflies(scene);
   const pollen = buildPollen(scene);
 
+  // Everything the realistic layer (realism.js) replaces or reuses.
+  world.polyVeg = [trunks, canopies, pines, pineTrunks, rocks, grass, flowers, reeds];
+  world.spots = { trees: treeSpots, pines: pineSpots, rocks: rockSpots, grass: grassSpots };
+
   world.update = (dt, t, sky, playerPos) => {
     windUniform.value = t;
     waterfall.update(dt);
     fireflies.update(dt, t, sky);
     pollen.update(dt, t, sky, playerPos);
     for (const b of world.beacons) b.update(t, sky);
+    if (world.realistic) world.realistic.update(dt, t, sky, playerPos);
   };
   return world;
 }
@@ -400,6 +405,7 @@ function buildStructures(scene, world, high) {
   {
     const p = byId['meadow-stone'];
     const stone = new THREE.Mesh(new THREE.BoxGeometry(1.6, 6.5, 1.1), stoneMat(0.42));
+    stone.userData.mat = 'stone';
     stone.position.set(p.pos.x, p.pos.y + 2.9, p.pos.z);
     stone.rotation.set(0.06, 0.4, -0.09);
     stone.castShadow = high;
@@ -455,9 +461,11 @@ function buildStructures(scene, world, high) {
     const m = stoneMat(0.46);
     const g = new THREE.Group();
     const post1 = new THREE.Mesh(new THREE.BoxGeometry(0.9, 6, 0.9), m);
+    post1.userData.mat = 'stone';
     const post2 = post1.clone();
     post1.position.set(-2.2, 3, 0); post2.position.set(2.2, 3, 0);
     const lintel = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.8, 1.2), m);
+    lintel.userData.mat = 'stone';
     lintel.position.set(0, 6.1, 0);
     const lantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.5), new THREE.MeshLambertMaterial({
       color: 0xffd890, emissive: 0xffb050, emissiveIntensity: 1.4,
@@ -481,6 +489,7 @@ function buildStructures(scene, world, high) {
     for (let i = 0; i < 5; i++) {
       const s = 1.5 - i * 0.24;
       const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), stoneMat(0.5 + i * 0.03));
+      rock.userData.mat = 'stone';
       rock.position.set(p.pos.x, y + s * 0.6, p.pos.z);
       rock.rotation.set(hash2(i, 3) * 3, hash2(i, 4) * 3, 0);
       rock.castShadow = high;
@@ -501,6 +510,7 @@ function buildStructures(scene, world, high) {
       const h = heightAt(x, z);
       const standing = i % 2 === 0 || i === 3;
       const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.05, standing ? 7.5 : 6, 7), m);
+      pillar.userData.mat = 'stone';
       if (standing) {
         pillar.position.set(x, h + 3.4, z);
         pillar.rotation.z = (hash2(i, 5) - 0.5) * 0.08;
@@ -515,6 +525,7 @@ function buildStructures(scene, world, high) {
     }
     // central altar with faint glow
     const altar = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.8, 1.1, 9), m);
+    altar.userData.mat = 'stone';
     altar.position.set(p.pos.x, p.pos.y + 0.55, p.pos.z);
     scene.add(altar);
     const rune = new THREE.Mesh(new THREE.TorusGeometry(1.3, 0.12, 6, 24), new THREE.MeshLambertMaterial({
@@ -541,6 +552,7 @@ function buildBridgeMesh(scene, high) {
   for (let i = 0; i < planks; i++) {
     const z = BRIDGE.z - BRIDGE.halfLen + (i + 0.5) * (2 * BRIDGE.halfLen / planks);
     const plank = new THREE.Mesh(new THREE.BoxGeometry(BRIDGE.halfWidth * 2, 0.22, 1.96), wood);
+    plank.userData.mat = 'planks';
     plank.position.set(BRIDGE.x, bridgeDeckY(z) - 0.11, z);
     const t = (z - BRIDGE.z) / BRIDGE.halfLen;
     plank.rotation.x = Math.sin(t * Math.PI / 2) * -0.12;
@@ -549,6 +561,7 @@ function buildBridgeMesh(scene, high) {
     if (i % 4 === 0) {
       for (const side of [-1, 1]) {
         const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.2, 0.22), woodDark);
+        post.userData.mat = 'wood';
         post.position.set(BRIDGE.x + side * (BRIDGE.halfWidth - 0.15), bridgeDeckY(z) + 0.5, z);
         g.add(post);
       }
@@ -563,6 +576,7 @@ function buildBridgeMesh(scene, high) {
       const y0 = bridgeDeckY(z0) + 0.9, y1 = bridgeDeckY(z1) + 0.9;
       const len = Math.hypot(z1 - z0, y1 - y0);
       const rail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, len), woodDark);
+      rail.userData.mat = 'wood';
       rail.position.set(BRIDGE.x + side * (BRIDGE.halfWidth - 0.15), (y0 + y1) / 2, (z0 + z1) / 2);
       rail.rotation.x = -Math.atan2(y1 - y0, z1 - z0);
       g.add(rail);
@@ -571,6 +585,7 @@ function buildBridgeMesh(scene, high) {
   // stone footings, tops flush with the deck ends so they never wall it off
   for (const side of [-1, 1]) {
     const foot = new THREE.Mesh(new THREE.BoxGeometry(5.4, 2.4, 2.6), stoneMat(0.45));
+    foot.userData.mat = 'stone';
     const z = BRIDGE.z + side * BRIDGE.halfLen;
     foot.position.set(BRIDGE.x, bridgeDeckY(z) - 1.35, z);
     g.add(foot);
